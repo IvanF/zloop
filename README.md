@@ -50,7 +50,7 @@ Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up t
 
 ```bash
 # Клонируйте репозиторий
-git clone https://github.com/ivanfeofilaktov/zloop.git
+git clone https://github.com/IvanF/zloop.git
 cd zloop
 
 # Создайте виртуальное окружение
@@ -84,7 +84,7 @@ python3 main.py
 
 **Ivan Feofilaktov**  
 Email: ivan@feofilaktov.ru  
-GitHub: https://github.com/ivanfeofilaktov
+GitHub: https://github.com/IvanF
 
 Проект разработан и поддерживается Иваном Феофилактовым. Распространяется как
 открытое программное обеспечение.
