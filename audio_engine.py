@@ -12,6 +12,9 @@ Architecture
   to ``aplay``'s stdin.  The blocking write paces the thread to real time --
   ``aplay`` only accepts data as fast as it plays, so the mix thread never
   runs ahead of the audio clock and no audio clock drift or jitter accumulates.
+* Step triggers are computed from monotonic time inside this thread (not from
+  the sequencer's asynchronous thread), so beats are never skipped or
+  duplicated due to thread scheduling jitter.
 * ``stop()`` closes ``aplay``'s stdin so the blocking ``write()`` returns with
   an error and the mix thread can exit cleanly -- no hangs on shutdown.
 """
@@ -513,24 +516,64 @@ class AudioEngine:
         block = self.block_frames
         out = np.zeros((block, self.channels), dtype=np.float32)
         s16 = np.zeros((block, self.channels), dtype=np.int16)
-        last_step_tick = -1
         last_step_index = -1
+
+        # Real-time pacing: one block every block_frames / sample_rate seconds.
+        # Step timing is computed from monotonic time here (not from the
+        # sequencer's asynchronous thread) so that step triggers never get
+        # dropped or duplicated due to thread scheduling jitter.
+        block_sec = block / float(self.sample_rate)
+        next_block_time = time.monotonic()
+        next_step_time = time.monotonic()
 
         while self._running:
             try:
                 if not self._available or self._proc is None or self._proc.stdin is None:
                     time.sleep(0.005)
+                    next_block_time = time.monotonic()
+                    next_step_time = time.monotonic()
                     continue
 
-                # Read sequencer state atomically
-                step_tick = -1
-                step_index = -1
+                # Read sequencer parameters (BPM, step count) under lock.
+                # We do NOT rely on the sequencer's step_tick for triggering --
+                # that thread runs independently and its ticks can be missed
+                # between audio blocks, causing skipped/duplicated beats.
                 bpm = 120.0
+                steps = 16
+                interval_ms = 500.0
                 if self._sequencer is not None:
-                    step_tick, step_index, bpm = self._sequencer.state()
+                    bpm = self._sequencer.bpm
+                    steps = self._sequencer.steps
+                    interval_ms = self._sequencer.interval_ms()
 
-                step_triggered = step_tick != last_step_tick
-                trigger_step_index = step_index if step_triggered else -1
+                interval = interval_ms / 1000.0
+
+                step_triggered = False
+                trigger_step_index = -1
+                now = time.monotonic()
+                if now >= next_step_time:
+                    next_step_time += interval
+                    if next_step_time < now - interval:
+                        next_step_time = now
+                    # Advance the sequencer's own step counter under its lock.
+                    if self._sequencer is not None:
+                        with self._sequencer._lock:
+                            self._sequencer._step_tick += 1
+                            if self._sequencer._current_step < 0:
+                                self._sequencer._current_step = 0
+                            else:
+                                if self._sequencer.loop and self._sequencer._current_step + 1 >= steps:
+                                    self._sequencer._current_step = 0
+                                elif self._sequencer._current_step + 1 >= steps:
+                                    self._sequencer._running = False
+                                    self._sequencer._current_step = -1
+                                else:
+                                    self._sequencer._current_step = (self._sequencer._current_step + 1) % steps
+                            trigger_step_index = self._sequencer._current_step
+                    else:
+                        trigger_step_index = (trigger_step_index + 1) % steps if trigger_step_index >= 0 else 0
+                    last_step_index = trigger_step_index
+                    step_triggered = True
 
                 out[:] = 0.0
 
@@ -605,11 +648,18 @@ class AudioEngine:
                 except (BrokenPipeError, OSError):
                     self._available = False
 
-                if step_triggered:
-                    last_step_tick = step_tick
-                    last_step_index = step_index
+                # Pace to real-time: sleep until the next block is due.
+                next_block_time += block_sec
+                sleep_time = next_block_time - time.monotonic()
+                if sleep_time > 0:
+                    time.sleep(sleep_time)
+                else:
+                    # Fell behind: reset the deadline to avoid accumulating drift.
+                    next_block_time = time.monotonic()
 
             except Exception:  # noqa: BLE001
                 # Keep the mix thread alive; mark unavailable so GUI reflects it
                 self._available = False
                 time.sleep(0.01)
+                next_block_time = time.monotonic()
+                next_step_time = time.monotonic()
