@@ -8,19 +8,18 @@ Backend: ALSA via the ``aplay`` command-line player (raw PCM mode on stdin).
 Architecture
 ------------
 * Each of the 32 tracks owns an ``AudioSource`` (WAV sampler or TB-303 synth).
-* A mix thread runs at real-time pacing (one block every
-  ``block_frames / sample_rate`` seconds), computes the stereo mix, and pushes
-  S16_LE blocks to a bounded queue via non-blocking put.
-* A dedicated writer thread drains the queue and writes to ``aplay``'s stdin.
-  If the queue is full the block is dropped -- at real-time pacing this should
-  not happen unless aplay is genuinely slower than real time.
+* A single mix thread computes the stereo mix block and writes S16_LE directly
+  to ``aplay``'s stdin.  The blocking write paces the thread to real time --
+  ``aplay`` only accepts data as fast as it plays, so the mix thread never
+  runs ahead of the audio clock and no audio clock drift or jitter accumulates.
+* ``stop()`` closes ``aplay``'s stdin so the blocking ``write()`` returns with
+  an error and the mix thread can exit cleanly -- no hangs on shutdown.
 """
 
 from __future__ import annotations
 
 import abc
 import math
-import queue
 import subprocess
 import threading
 import time
@@ -294,11 +293,9 @@ class AudioEngine:
 
         self._proc: Optional[subprocess.Popen] = None
         self._thread: Optional[threading.Thread] = None
-        self._writer: Optional[threading.Thread] = None
         self._running = False
         self._started = False
         self._available = False
-        self._write_queue: queue.Queue[bytes] = queue.Queue(maxsize=4)
         self._voice_counter = 0
         self._test_voices: list[Voice] = []
 
@@ -491,21 +488,23 @@ class AudioEngine:
         if self._started:
             return
         self._running = True
-        self._write_queue = queue.Queue(maxsize=4)
         self._thread = threading.Thread(target=self._mix_loop, name="audio-mix", daemon=True)
-        self._writer = threading.Thread(target=self._writer_loop, name="audio-write", daemon=True)
         self._thread.start()
-        self._writer.start()
         self._started = True
 
     def stop(self) -> None:
         self._running = False
+        # Close aplay's stdin so a blocking write() in the mix thread returns
+        # with BrokenPipeError and the thread can exit cleanly.  Without this
+        # the thread could block forever in write() and stop() would hang.
+        if self._proc is not None and self._proc.stdin is not None:
+            try:
+                self._proc.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
-        if self._writer is not None:
-            self._writer.join(timeout=2.0)
-            self._writer = None
         with self._lock:
             for src in self._sources.values():
                 src.reset()
@@ -517,20 +516,10 @@ class AudioEngine:
         last_step_tick = -1
         last_step_index = -1
 
-        # Real-time pacing: one block every block_frames / sample_rate seconds.
-        # This keeps the mix thread locked to audio clock time regardless of
-        # how fast the writer thread drains the queue.  Blocks that can't be
-        # queued (queue full) are dropped rather than blocking -- at real-time
-        # pacing the queue should never fill unless aplay is genuinely slower
-        # than real time, which should not happen.
-        block_sec = block / float(self.sample_rate)
-        next_tick = time.monotonic()
-
         while self._running:
             try:
                 if not self._available or self._proc is None or self._proc.stdin is None:
                     time.sleep(0.005)
-                    next_tick = time.monotonic()
                     continue
 
                 # Read sequencer state atomically
@@ -606,48 +595,21 @@ class AudioEngine:
                 s16[:] = np.clip(out * 32767.0, -32768.0, 32767.0).astype(np.int16)
                 data = s16.tobytes()
 
-                # Non-blocking put: drop block if queue full rather than blocking.
-                # Only advance step trigger state after a block was queued; a
-                # dropped block must not consume its trigger.
+                # Blocking write to aplay's stdin paces this thread to real time:
+                # aplay only accepts data as fast as it plays back, so the mix
+                # thread never runs ahead of the audio clock.  No queue, no
+                # dropped blocks, no jitter from a second thread.
                 try:
-                    self._write_queue.put_nowait(data)
-                except queue.Full:
-                    pass
-                else:
-                    if step_triggered:
-                        last_step_tick = step_tick
-                        last_step_index = step_index
+                    self._proc.stdin.write(data)
+                    self._proc.stdin.flush()
+                except (BrokenPipeError, OSError):
+                    self._available = False
 
-                # Pace to real-time: sleep until the next block is due.
-                next_tick += block_sec
-                sleep_time = next_tick - time.monotonic()
-                if sleep_time > 0:
-                    time.sleep(sleep_time)
-                else:
-                    # Fell behind: reset the deadline to avoid accumulating drift.
-                    next_tick = time.monotonic()
+                if step_triggered:
+                    last_step_tick = step_tick
+                    last_step_index = step_index
 
             except Exception:  # noqa: BLE001
                 # Keep the mix thread alive; mark unavailable so GUI reflects it
                 self._available = False
                 time.sleep(0.01)
-                next_tick = time.monotonic()
-
-    def _writer_loop(self) -> None:
-        """Drains the write queue and pushes blocks to aplay's stdin.
-
-        Runs in its own thread so a blocking write to aplay never stalls the
-        mix thread.  On pipe errors the engine is marked unavailable.
-        """
-        while self._running:
-            try:
-                data = self._write_queue.get(timeout=0.01)
-            except queue.Empty:
-                continue
-            if self._proc is None or self._proc.stdin is None:
-                continue
-            try:
-                self._proc.stdin.write(data)
-                self._proc.stdin.flush()
-            except (BrokenPipeError, OSError):
-                self._available = False
