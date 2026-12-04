@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 from audio_engine import AudioEngine
 from sequencer import Sequencer
 from tb303_engine import TB303Params, Step303
-from ui.track_row import TrackRow, STEP_COUNT as DEFAULT_STEP_COUNT
+from ui.track_row import TrackRow, DEFAULT_STEP_COUNT
 from ui.tb303_panel import TB303Panel
 
 TRACK_COUNT = 32
@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self.resize(1100, 700)
 
         self.engine = AudioEngine(sample_rate=44100, channels=2, block_frames=512)
+        self.step_count = DEFAULT_STEP_COUNT
         self.sequencer = Sequencer(
             self.engine, num_tracks=TRACK_COUNT, steps=self.step_count, bpm=120.0,
             parent=self,
@@ -111,7 +112,6 @@ class MainWindow(QMainWindow):
         self.engine.set_sequencer(self.sequencer)
         self.engine.start()
 
-        self.step_count = DEFAULT_STEP_COUNT
         self.track_rows: list[TrackRow] = []
         self._loaders: list[SampleLoader] = []
         self._preview_flash: QTimer | None = None
@@ -272,7 +272,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.scroll, stretch=1)
 
         # ---- TB-303 panel (collapsible, bottom) ----
-        self.tb303_panel = TB303Panel()
+        self.tb303_panel = TB303Panel(self.step_count)
         self.tb303_panel.setFixedHeight(230)
         self.tb303_panel.setVisible(False)
         self.tb303_panel.paramsChanged.connect(self._on_tb303_params_changed)
@@ -369,6 +369,7 @@ class MainWindow(QMainWindow):
                 row.remove_steps(-delta)
         self.step_count = new_count
         self.btn_remove_step.setVisible(self.step_count > 16)
+        self.tb303_panel.set_steps(self.step_count)
         # обновить подсветку текущего шага под новую сетку
         cur = self.sequencer.current_step
         self._on_sequencer_step(cur if cur >= 0 else -1)

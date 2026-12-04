@@ -166,14 +166,42 @@ class TB303Panel(QWidget):
     patternChanged = pyqtSignal(int, list)  # track_index, [Step303]
     trackChanged = pyqtSignal(int)  # newly selected track index
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, steps: int = 16, parent=None) -> None:
         super().__init__(parent)
+        self._steps = max(1, steps)
         self._track_index: int = -1
         self._step_buttons: list[StepButton] = []
         self._params = TB303Params()
         self._building = False
+        self._pattern_group: Optional[QGroupBox] = None
+        self._pattern_grid: Optional[QHBoxLayout] = None
         self._build_ui()
         self._apply_theme()
+
+    def set_steps(self, steps: int) -> None:
+        """Изменить количество шагов в сетке паттерна (пересоздать кнопки)."""
+        steps = max(1, steps)
+        if steps == self._steps:
+            return
+        self._steps = steps
+        if self._pattern_grid is None or self._pattern_group is None:
+            return
+        # Удалить старые кнопки
+        while self._pattern_grid.count():
+            item = self._pattern_grid.takeAt(0)
+            if item is not None and item.widget() is not None:
+                item.widget().deleteLater()
+        self._step_buttons = []
+        # Создать новые кнопки
+        for s in range(self._steps):
+            btn = StepButton(s, on_change=self._on_step_changed)
+            self._step_buttons.append(btn)
+            self._pattern_grid.insertWidget(self._pattern_grid.count() - 1, btn)
+        # Обновить заголовок группы
+        self._pattern_group.setTitle(f"{self._steps}-STEP PATTERN")
+        # Если есть активный трек, синхронизировать паттерн
+        if self._track_index >= 0:
+            self._on_step_changed()
 
     # ------------------------------------------------------------------ build --
     def _build_ui(self) -> None:
@@ -232,25 +260,25 @@ class TB303Panel(QWidget):
         root.addWidget(knobs)
 
         # Pattern grid
-        pattern = QGroupBox("16-STEP PATTERN")
-        pattern.setStyleSheet(_group_style())
-        pl = QVBoxLayout(pattern)
+        self._pattern_group = QGroupBox(f"{self._steps}-STEP PATTERN")
+        self._pattern_group.setStyleSheet(_group_style())
+        pl = QVBoxLayout(self._pattern_group)
 
-        grid = QHBoxLayout()
-        grid.setSpacing(4)
-        for s in range(16):
+        self._pattern_grid = QHBoxLayout()
+        self._pattern_grid.setSpacing(4)
+        for s in range(self._steps):
             btn = StepButton(s, on_change=self._on_step_changed)
             self._step_buttons.append(btn)
-            grid.addWidget(btn)
-        grid.addStretch(1)
-        pl.addLayout(grid)
+            self._pattern_grid.addWidget(btn)
+        self._pattern_grid.addStretch(1)
+        pl.addLayout(self._pattern_grid)
 
         # Note navigation hint
         hint = QLabel("Click step to toggle · Right-click: Accent/Slide · Wheel/± on step: note")
         hint.setStyleSheet("color:#666; font-size:9px;")
         pl.addWidget(hint)
 
-        root.addWidget(pattern)
+        root.addWidget(self._pattern_group)
 
     def _apply_theme(self) -> None:
         self.setStyleSheet(

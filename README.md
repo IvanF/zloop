@@ -1,8 +1,6 @@
 # zloop — Audio Track Drum Machine v0.1
 
 Open source audio step sequencer with a dark industrial / retro-electronic UI.
-Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up to
-32 tracks using a real-time ALSA mix thread.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
@@ -26,7 +24,7 @@ Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up t
 
 ## О проекте
 
-`zloop` — шаговый секвенсор аудиодорожек в стиле ReBirth. Поддерживает до 32
+`zloop` — шаговый секвенсор аудиодорожек. Поддерживает до 32
 дорожек, каждая из которых может работать в режиме WAV-семплера или TB-303
 синтезатора. Разработан как открытый проект для любителей электронной музыки и
 распространяется под лицензией MIT.
@@ -45,7 +43,8 @@ Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up t
 - Мастер-панель: BPM (60–200), Play / Stop / Loop, Test tone, индикатор текущего шага
 - До 32 дорожек с вертикальной прокруткой
 - На дорожку: загрузка WAV (16/24-бит, 44.1/48 кГц), имя, Mute (эксклюзивный Solo),
-  Громкость (логарифмическая дБ), Пан (равная мощность), Preview, 16-шаговая сетка
+  Громкость (логарифмическая дБ), Пан (равная мощность), Preview, динамическая
+  сетка шагов (кнопки + / − над треклистом)
 - Реальное время смешивания (ALSA/aplay бэкенд) — GUI не блокируется
 - Тайминг секвенсора: `interval_ms = (60 / BPM) * (4 / resolution)`
 
@@ -79,7 +78,8 @@ python3 main.py
 2. Настройте BPM на мастер-панели.
 3. Загрузите WAV-семпл на любую из 32 дорожек (кнопка **Load WAV**).
 4. Переключите дорожку в режим **TB-303** для использования синтезатора.
-5. Программируйте 16-шаговые паттерны, включайте/выключайте шаги.
+5. Программируйте шаговые паттерны, включайте/выключайте шаги. Добавляйте или
+   убирайте шаги кнопками + / − над треклистом.
 6. Используйте **Mute** и **Solo** для управления дорожками.
 7. Нажмите **Test** для проверки аудиовывода (880 Hz тон).
 

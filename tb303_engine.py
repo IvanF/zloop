@@ -48,21 +48,22 @@ class TB303Synthesizer:
     Оптимизирован для поблочной генерации аудио в реальном времени.
     """
 
-    def __init__(self, sample_rate: int = 44100) -> None:
+    def __init__(self, sample_rate: int = 44100, steps: int = 16) -> None:
         self.sr = int(sample_rate)
         self.params = TB303Params()
-        self.pattern: List[Step303] = [Step303() for _ in range(16)]
+        self.steps = max(1, steps)
+        self.pattern: List[Step303] = [Step303() for _ in range(self.steps)]
 
         # Default acid bass pattern
         default_notes = [36, 36, 48, 36, 39, 36, 46, 36, 36, 36, 48, 36, 41, 43, 39, 38]
         default_accents = [1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1]
         default_slides = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0]
-        for i in range(16):
+        for i in range(self.steps):
             self.pattern[i] = Step303(
                 active=True,
-                note=default_notes[i],
-                accent=bool(default_accents[i]),
-                slide=bool(default_slides[i]),
+                note=default_notes[i % len(default_notes)],
+                accent=bool(default_accents[i % len(default_accents)]),
+                slide=bool(default_slides[i % len(default_slides)]),
             )
 
         # DSP state
@@ -101,7 +102,7 @@ class TB303Synthesizer:
     # -------------------------------------------------------------- sequencer --
     def trigger_step(self, step_index: int) -> None:
         """Вызывается секвенсором при переходе на новый 16-й шаг."""
-        step = self.pattern[step_index % 16]
+        step = self.pattern[step_index % self.steps]
         if not step.active:
             self.gate_open = False
             return
@@ -109,7 +110,7 @@ class TB303Synthesizer:
         effective_note = step.note + self.params.tuning
         self.target_freq = self.midi_to_freq(effective_note)
 
-        prev_step = self.pattern[(step_index - 1) % 16]
+        prev_step = self.pattern[(step_index - 1) % self.steps]
         if not (
             prev_step.active and prev_step.slide and self.gate_open
         ):
