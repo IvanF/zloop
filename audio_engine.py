@@ -8,17 +8,18 @@ Backend: ALSA via the ``aplay`` command-line player (raw PCM mode on stdin).
 Architecture
 ------------
 * Each of the 32 tracks owns an ``AudioSource`` (WAV sampler or TB-303 synth).
-* A single mix thread calls ``source.process_block(num_frames, bpm,
-  step_triggered, step_index)`` for every track, applies track volume
-  (logarithmic dB) and equal-power pan, sums into a stereo mix, soft-clips
-  with tanh, and writes S16_LE to ``aplay``'s stdin.
-* ``aplay``'s blocking write paces the thread and prevents CPU spin / dropouts.
+* A mix thread computes the stereo mix block and pushes it to a bounded queue.
+* A dedicated writer thread drains the queue and writes S16_LE to ``aplay``'s
+  stdin.  If the queue is full the block is dropped rather than blocking --
+  this keeps the mix thread responsive and prevents hangs when ``aplay``
+  cannot keep up.
 """
 
 from __future__ import annotations
 
 import abc
 import math
+import queue
 import subprocess
 import threading
 import time
@@ -275,9 +276,11 @@ class AudioEngine:
 
         self._proc: Optional[subprocess.Popen] = None
         self._thread: Optional[threading.Thread] = None
+        self._writer: Optional[threading.Thread] = None
         self._running = False
         self._started = False
         self._available = False
+        self._write_queue: queue.Queue[bytes] = queue.Queue(maxsize=4)
         self._voice_counter = 0
         self._test_voices: list[Voice] = []
 
@@ -459,8 +462,11 @@ class AudioEngine:
         if self._started:
             return
         self._running = True
+        self._write_queue = queue.Queue(maxsize=4)
         self._thread = threading.Thread(target=self._mix_loop, name="audio-mix", daemon=True)
+        self._writer = threading.Thread(target=self._writer_loop, name="audio-write", daemon=True)
         self._thread.start()
+        self._writer.start()
         self._started = True
 
     def stop(self) -> None:
@@ -468,6 +474,9 @@ class AudioEngine:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self._writer is not None:
+            self._writer.join(timeout=2.0)
+            self._writer = None
         with self._lock:
             for src in self._sources.values():
                 src.reset()
@@ -557,12 +566,31 @@ class AudioEngine:
 
                 s16[:] = np.clip(out * 32767.0, -32768.0, 32767.0).astype(np.int16)
                 data = s16.tobytes()
+                # Push to writer queue; drop block if full so mix thread never blocks.
                 try:
-                    self._proc.stdin.write(data)
-                    self._proc.stdin.flush()
-                except (BrokenPipeError, OSError):
-                    self._available = False
+                    self._write_queue.put_nowait(data)
+                except queue.Full:
+                    pass
             except Exception:  # noqa: BLE001
                 # Keep the mix thread alive; mark unavailable so GUI reflects it
                 self._available = False
                 time.sleep(0.01)
+
+    def _writer_loop(self) -> None:
+        """Drains the write queue and pushes blocks to aplay's stdin.
+
+        Runs in its own thread so a blocking write to aplay never stalls the
+        mix thread.  On pipe errors the engine is marked unavailable.
+        """
+        while self._running:
+            try:
+                data = self._write_queue.get(timeout=0.01)
+            except queue.Empty:
+                continue
+            if self._proc is None or self._proc.stdin is None:
+                continue
+            try:
+                self._proc.stdin.write(data)
+                self._proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                self._available = False
