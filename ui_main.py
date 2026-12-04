@@ -26,7 +26,6 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -34,7 +33,7 @@ from PyQt6.QtWidgets import (
 
 from audio_engine import AudioEngine
 from sequencer import Sequencer
-from tb303_engine import TB303Params, Step303
+from tb303_engine import TB303Params
 from ui.track_row import TrackRow, DEFAULT_STEP_COUNT
 from ui.tb303_panel import TB303Panel
 
@@ -369,6 +368,7 @@ class MainWindow(QMainWindow):
                 row.remove_steps(-delta)
         self.step_count = new_count
         self.btn_remove_step.setVisible(self.step_count > 16)
+        self.engine.set_steps(self.step_count)
         self.tb303_panel.set_steps(self.step_count)
         # обновить подсветку текущего шага под новую сетку
         cur = self.sequencer.current_step

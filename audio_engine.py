@@ -202,14 +202,28 @@ class WAVSource(AudioSource):
 class TB303Source(AudioSource):
     """TB-303 synth source.  Generates continuous audio based on step triggers."""
 
-    def __init__(self, sample_rate: int) -> None:
+    def __init__(self, sample_rate: int, steps: int = 16) -> None:
         self.sample_rate = sample_rate
-        self.synth = TB303Synthesizer(sample_rate=sample_rate)
+        self.steps = max(1, steps)
+        self.synth = TB303Synthesizer(sample_rate=sample_rate, steps=self.steps)
         self._lock = threading.RLock()
+
+    def set_steps(self, steps: int) -> None:
+        """Change the pattern length, preserving existing steps where possible."""
+        steps = max(1, steps)
+        with self._lock:
+            if steps == self.steps:
+                return
+            old = self.synth.pattern
+            self.steps = steps
+            self.synth = TB303Synthesizer(sample_rate=self.sample_rate, steps=steps)
+            # Carry over steps that still fit.
+            for i in range(min(len(old), steps)):
+                self.synth.pattern[i] = old[i]
 
     def set_pattern(self, step_index: int, step: Step303) -> None:
         with self._lock:
-            self.synth.pattern[step_index % 16] = step
+            self.synth.pattern[step_index % len(self.synth.pattern)] = step
 
     def set_params(self, params: TB303Params) -> None:
         with self._lock:
@@ -232,7 +246,9 @@ class TB303Source(AudioSource):
 
     def reset(self) -> None:
         with self._lock:
-            self.synth = TB303Synthesizer(sample_rate=self.sample_rate)
+            self.synth = TB303Synthesizer(
+                sample_rate=self.sample_rate, steps=self.steps
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +282,7 @@ class AudioEngine:
         self.channels = channels
         self.block_frames = block_frames
         self.max_voices = max_voices
+        self._steps = 16
 
         self._lock = threading.RLock()
         self._tracks: dict[int, TrackState] = {
@@ -340,9 +357,20 @@ class AudioEngine:
         with self._lock:
             self._tracks[index].source_type = source_type
             if source_type == "tb303":
-                self._sources[index] = TB303Source(self.sample_rate)
+                self._sources[index] = TB303Source(self.sample_rate, self._steps)
             else:
                 self._sources[index] = WAVSource(self.sample_rate, self.max_voices)
+
+    def set_steps(self, steps: int) -> None:
+        """Change the step count for all TB-303 sources and record it."""
+        steps = max(1, steps)
+        with self._lock:
+            if steps == self._steps:
+                return
+            self._steps = steps
+            for src in self._sources.values():
+                if isinstance(src, TB303Source):
+                    src.set_steps(steps)
 
     def set_track_sample(self, index: int, path: str, name: str) -> None:
         samples, rate = load_wav(path)
@@ -579,17 +607,16 @@ class AudioEngine:
                 data = s16.tobytes()
 
                 # Non-blocking put: drop block if queue full rather than blocking.
+                # Only advance step trigger state after a block was queued; a
+                # dropped block must not consume its trigger.
                 try:
                     self._write_queue.put_nowait(data)
                 except queue.Full:
                     pass
-
-                # Only advance step trigger state after a block was queued.
-                # With real-time pacing step_tick advances by at most 1 per block,
-                # so no triggers are missed.
-                if step_triggered:
-                    last_step_tick = step_tick
-                    last_step_index = step_index
+                else:
+                    if step_triggered:
+                        last_step_tick = step_tick
+                        last_step_index = step_index
 
                 # Pace to real-time: sleep until the next block is due.
                 next_tick += block_sec

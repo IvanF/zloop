@@ -7,12 +7,9 @@ and a 16-step toggle grid.  Emits high-level signals the main window handles."""
 from __future__ import annotations
 
 import os
-from typing import Callable
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,

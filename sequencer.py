@@ -163,6 +163,10 @@ class Sequencer(QObject):
                 else:
                     if self.loop and self._current_step + 1 >= self.steps:
                         self._current_step = 0
+                    elif self._current_step + 1 >= self.steps:
+                        # Reached the end without looping: stop playback.
+                        self._running = False
+                        self._current_step = -1
                     else:
                         self._current_step = (self._current_step + 1) % self.steps
                 step = self._current_step

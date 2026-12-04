@@ -16,7 +16,7 @@ Block-oriented, real-time safe.  Mono float32 output; the mixer sums to stereo.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Literal
 
 import numpy as np
