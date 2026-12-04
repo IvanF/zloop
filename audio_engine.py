@@ -502,9 +502,7 @@ class AudioEngine:
                     step_tick, step_index, bpm = self._sequencer.state()
 
                 step_triggered = step_tick != last_step_tick
-                if step_triggered:
-                    last_step_tick = step_tick
-                    last_step_index = step_index
+                trigger_step_index = step_index if step_triggered else -1
 
                 out[:] = 0.0
 
@@ -522,7 +520,9 @@ class AudioEngine:
                         continue
 
                     src = sources[idx]
-                    buffer = src.process_block(block, bpm, step_triggered, last_step_index)
+                    buffer = src.process_block(
+                        block, bpm, step_triggered, trigger_step_index
+                    )
 
                     # Volume: logarithmic dB mapping (0 -> -60 dB, 1 -> 0 dB)
                     vol = tr.volume
@@ -566,11 +566,17 @@ class AudioEngine:
 
                 s16[:] = np.clip(out * 32767.0, -32768.0, 32767.0).astype(np.int16)
                 data = s16.tobytes()
-                # Push to writer queue; drop block if full so mix thread never blocks.
+                # Blocking put with backpressure: paces the mix thread to real-time
+                # (the writer drains via aplay's blocking write) and never drops
+                # a block that carries a step trigger.
                 try:
-                    self._write_queue.put_nowait(data)
+                    self._write_queue.put(data, timeout=0.2)
                 except queue.Full:
-                    pass
+                    self._available = False
+                    continue
+                if step_triggered:
+                    last_step_tick = step_tick
+                    last_step_index = step_index
             except Exception:  # noqa: BLE001
                 # Keep the mix thread alive; mark unavailable so GUI reflects it
                 self._available = False
