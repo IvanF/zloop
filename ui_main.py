@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 from audio_engine import AudioEngine
 from sequencer import Sequencer
 from tb303_engine import TB303Params, Step303
-from ui.track_row import TrackRow, STEP_COUNT
+from ui.track_row import TrackRow, STEP_COUNT as DEFAULT_STEP_COUNT
 from ui.tb303_panel import TB303Panel
 
 TRACK_COUNT = 32
@@ -105,12 +105,13 @@ class MainWindow(QMainWindow):
 
         self.engine = AudioEngine(sample_rate=44100, channels=2, block_frames=512)
         self.sequencer = Sequencer(
-            self.engine, num_tracks=TRACK_COUNT, steps=STEP_COUNT, bpm=120.0,
+            self.engine, num_tracks=TRACK_COUNT, steps=self.step_count, bpm=120.0,
             parent=self,
         )
         self.engine.set_sequencer(self.sequencer)
         self.engine.start()
 
+        self.step_count = DEFAULT_STEP_COUNT
         self.track_rows: list[TrackRow] = []
         self._loaders: list[SampleLoader] = []
         self._preview_flash: QTimer | None = None
@@ -212,7 +213,7 @@ class MainWindow(QMainWindow):
         )
         m.addWidget(self.lbl_step)
 
-        self.step_ind = _StepIndicator(STEP_COUNT)
+        self.step_ind = _StepIndicator(self.step_count)
         m.addWidget(self.step_ind)
 
         m.addStretch(1)
@@ -231,11 +232,42 @@ class MainWindow(QMainWindow):
         self.track_layout.setSpacing(2)
 
         for i in range(TRACK_COUNT):
-            row = TrackRow(i)
+            row = TrackRow(i, steps=self.step_count)
             self.track_rows.append(row)
             self.track_layout.addWidget(row)
 
         self.track_layout.addStretch(1)
+        # ---- step count controls (+ / -) ----
+        step_bar = QWidget()
+        step_bar.setFixedHeight(32)
+        step_lay = QHBoxLayout(step_bar)
+        step_lay.setContentsMargins(6, 4, 6, 4)
+        step_lay.setSpacing(6)
+
+        self.btn_add_step = QPushButton("+")
+        self.btn_add_step.setFixedSize(30, 24)
+        self.btn_add_step.setStyleSheet(
+            "QPushButton { background:#00e5ff; color:#000; border:1px solid #00e5ff; "
+            "border-radius:4px; font-weight:bold; font-size:16px; }"
+            "QPushButton:hover { background:#33ffff; }"
+        )
+        self.btn_add_step.clicked.connect(self._on_add_step)
+        step_lay.addWidget(self.btn_add_step)
+
+        self.btn_remove_step = QPushButton("−")
+        self.btn_remove_step.setFixedSize(30, 24)
+        self.btn_remove_step.setStyleSheet(
+            "QPushButton { background:#ff5555; color:#fff; border:1px solid #ff5555; "
+            "border-radius:4px; font-weight:bold; font-size:16px; }"
+            "QPushButton:hover { background:#ff7777; }"
+        )
+        self.btn_remove_step.setVisible(False)
+        self.btn_remove_step.clicked.connect(self._on_remove_step)
+        step_lay.addWidget(self.btn_remove_step)
+
+        step_lay.addStretch(1)
+        root.addWidget(step_bar)
+
         self.scroll.setWidget(track_container)
         root.addWidget(self.scroll, stretch=1)
 
@@ -311,6 +343,35 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Test tone failed — ALSA/aplay may not be available", 3000
             )
+
+    # ----------------------------------------------------------------- step count
+    def _on_add_step(self) -> None:
+        self._set_step_count(self.step_count + 1)
+
+    def _on_remove_step(self) -> None:
+        if self.step_count > 1:
+            self._set_step_count(self.step_count - 1)
+
+    def _set_step_count(self, new_count: int) -> None:
+        """Изменить количество шагов у всех треков и в секвенсоре."""
+        if new_count < 1:
+            return
+        delta = new_count - self.step_count
+        if delta == 0:
+            return
+        if delta > 0:
+            self.sequencer.add_step(delta)
+            for row in self.track_rows:
+                row.add_steps(delta)
+        else:
+            self.sequencer.remove_step(-delta)
+            for row in self.track_rows:
+                row.remove_steps(-delta)
+        self.step_count = new_count
+        self.btn_remove_step.setVisible(self.step_count > 16)
+        # обновить подсветку текущего шага под новую сетку
+        cur = self.sequencer.current_step
+        self._on_sequencer_step(cur if cur >= 0 else -1)
 
     # ----------------------------------------------------------------- tracks
     def _on_load_wav(self, track_index: int) -> None:
@@ -426,7 +487,7 @@ class MainWindow(QMainWindow):
         self.lbl_step.setText(f"STEP: {step + 1}" if step >= 0 else "STEP: –")
         if step >= 0:
             for row in self.track_rows:
-                for s in range(STEP_COUNT):
+                for s in range(self.step_count):
                     programmed = self.sequencer.get_step(row.track_index, s)
                     row.set_step_lit(s, (s == step) and programmed)
 

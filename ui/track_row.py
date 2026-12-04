@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from ui.knob import Knob
 
-STEP_COUNT = 16
+DEFAULT_STEP_COUNT = 16
 LED_ON = "#00e5ff"
 LED_OFF = "#232323"
 LED_SOLO = "#ff9900"
@@ -47,13 +47,15 @@ class TrackRow(QWidget):
     sourceTypeChanged = pyqtSignal(int, str)  # track index, "wav" | "tb303"
     nameChanged = pyqtSignal(int, str)
 
-    def __init__(self, track_index: int, parent=None) -> None:
+    def __init__(self, track_index: int, steps: int = DEFAULT_STEP_COUNT,
+                 parent=None) -> None:
         super().__init__(parent)
         self.track_index = track_index
         self._file_path: str = ""
         self._step_buttons: list[QPushButton] = []
         self._solo_active = False
         self._mute_active = False
+        self._steps = max(1, steps)
         self._build_ui()
 
     # ------------------------------------------------------------------ UI --
@@ -115,20 +117,20 @@ class TrackRow(QWidget):
         root.addLayout(bar)
 
         # step grid
-        grid = QHBoxLayout()
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(3)
-        grid.addStretch(0)
-        for s in range(STEP_COUNT):
+        self._step_grid = QHBoxLayout()
+        self._step_grid.setContentsMargins(0, 0, 0, 0)
+        self._step_grid.setSpacing(3)
+        self._step_grid.addStretch(0)
+        for s in range(self._steps):
             btn = QPushButton(str(s + 1))
             btn.setFixedSize(24, 24)
             btn.setCheckable(True)
-            btn.setStyleSheet(_step_style(False))
+            btn.setStyleSheet(_step_style(False, strong_beat=(s % 4 == 0)))
             btn.clicked.connect(lambda checked, st=s: self._on_step(st, checked))
             self._step_buttons.append(btn)
-            grid.addWidget(btn)
-        grid.addStretch(1)
-        root.addLayout(grid)
+            self._step_grid.addWidget(btn)
+        self._step_grid.addStretch(1)
+        root.addLayout(self._step_grid)
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(92)
@@ -162,6 +164,28 @@ class TrackRow(QWidget):
         for i, btn in enumerate(self._step_buttons):
             is_strong = (i % 4 == 0)
             btn.setStyleSheet(_step_style(btn.isChecked(), playhead=False, strong_beat=is_strong))
+
+    def add_steps(self, count: int = 1) -> None:
+        """Добавить count шагов (столбцов кнопок) в конец сетки."""
+        for _ in range(max(0, count)):
+            s = self._steps
+            self._steps += 1
+            btn = QPushButton(str(self._steps))
+            btn.setFixedSize(24, 24)
+            btn.setCheckable(True)
+            btn.setStyleSheet(_step_style(False, strong_beat=(s % 4 == 0)))
+            btn.clicked.connect(lambda checked, st=s: self._on_step(st, checked))
+            self._step_buttons.append(btn)
+            # вставить перед stretch (stretch — последний элемент layout)
+            self._step_grid.insertWidget(self._step_grid.count() - 1, btn)
+
+    def remove_steps(self, count: int = 1) -> None:
+        """Убрать count шагов с конца сетки (оставить не менее 1)."""
+        for _ in range(min(max(0, count), self._steps - 1)):
+            self._steps -= 1
+            btn = self._step_buttons.pop()
+            self._step_grid.removeWidget(btn)
+            btn.deleteLater()
 
     def _on_load_context_menu(self, pos) -> None:
         """Контекстное меню на кнопке Load WAV: правый клик очищает сэмпл."""

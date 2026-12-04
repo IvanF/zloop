@@ -99,6 +99,31 @@ class Sequencer(QObject):
                 for s in range(self.steps):
                     self.pattern[t][s] = False
 
+    def add_step(self, count: int = 1) -> None:
+        """Добавить count шагов к паттерну всех треков (в конец)."""
+        count = max(0, count)
+        if count == 0:
+            return
+        self.steps += count
+        with self._lock:
+            for row in self.pattern:
+                row.extend([False] * count)
+            if self._current_step >= self.steps:
+                self._current_step = self.steps - 1
+
+    def remove_step(self, count: int = 1) -> None:
+        """Убрать count шагов с конца паттерна (оставить не менее 1)."""
+        count = max(0, count)
+        if count == 0 or self.steps <= 1:
+            return
+        count = min(count, self.steps - 1)
+        self.steps -= count
+        with self._lock:
+            for row in self.pattern:
+                del row[-count:]
+            if self._current_step >= self.steps:
+                self._current_step = self.steps - 1
+
     # ---- transport ----
     def start(self) -> None:
         with self._lock:
