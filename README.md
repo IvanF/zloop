@@ -1,4 +1,4 @@
-# zloop — ReBirth-style Audio Track Sequencer v0.1
+# zloop — Audio Track Drum Machine v0.1
 
 Open source audio step sequencer with a dark industrial / retro-electronic UI.
 Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up to
@@ -7,6 +7,9 @@ Built in Python with PyQt6 and numpy, it plays back 16-step patterns across up t
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![PyQt6](https://img.shields.io/badge/GUI-PyQt6-green.svg)](https://www.riverbankcomputing.com/software/pyqt/)
+
+![ZLoop](https://raw.githubusercontent.com/IvanF/zloop/refs/heads/main/zloop-logo.jpeg)
+
 
 ## Содержание
 
