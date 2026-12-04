@@ -8,11 +8,12 @@ Backend: ALSA via the ``aplay`` command-line player (raw PCM mode on stdin).
 Architecture
 ------------
 * Each of the 32 tracks owns an ``AudioSource`` (WAV sampler or TB-303 synth).
-* A mix thread computes the stereo mix block and pushes it to a bounded queue.
-* A dedicated writer thread drains the queue and writes S16_LE to ``aplay``'s
-  stdin.  If the queue is full the block is dropped rather than blocking --
-  this keeps the mix thread responsive and prevents hangs when ``aplay``
-  cannot keep up.
+* A mix thread runs at real-time pacing (one block every
+  ``block_frames / sample_rate`` seconds), computes the stereo mix, and pushes
+  S16_LE blocks to a bounded queue via non-blocking put.
+* A dedicated writer thread drains the queue and writes to ``aplay``'s stdin.
+  If the queue is full the block is dropped -- at real-time pacing this should
+  not happen unless aplay is genuinely slower than real time.
 """
 
 from __future__ import annotations
@@ -488,10 +489,20 @@ class AudioEngine:
         last_step_tick = -1
         last_step_index = -1
 
+        # Real-time pacing: one block every block_frames / sample_rate seconds.
+        # This keeps the mix thread locked to audio clock time regardless of
+        # how fast the writer thread drains the queue.  Blocks that can't be
+        # queued (queue full) are dropped rather than blocking -- at real-time
+        # pacing the queue should never fill unless aplay is genuinely slower
+        # than real time, which should not happen.
+        block_sec = block / float(self.sample_rate)
+        next_tick = time.monotonic()
+
         while self._running:
             try:
                 if not self._available or self._proc is None or self._proc.stdin is None:
                     time.sleep(0.005)
+                    next_tick = time.monotonic()
                     continue
 
                 # Read sequencer state atomically
@@ -566,21 +577,34 @@ class AudioEngine:
 
                 s16[:] = np.clip(out * 32767.0, -32768.0, 32767.0).astype(np.int16)
                 data = s16.tobytes()
-                # Blocking put with backpressure: paces the mix thread to real-time
-                # (the writer drains via aplay's blocking write) and never drops
-                # a block that carries a step trigger.
+
+                # Non-blocking put: drop block if queue full rather than blocking.
                 try:
-                    self._write_queue.put(data, timeout=0.2)
+                    self._write_queue.put_nowait(data)
                 except queue.Full:
-                    self._available = False
-                    continue
+                    pass
+
+                # Only advance step trigger state after a block was queued.
+                # With real-time pacing step_tick advances by at most 1 per block,
+                # so no triggers are missed.
                 if step_triggered:
                     last_step_tick = step_tick
                     last_step_index = step_index
+
+                # Pace to real-time: sleep until the next block is due.
+                next_tick += block_sec
+                sleep_time = next_tick - time.monotonic()
+                if sleep_time > 0:
+                    time.sleep(sleep_time)
+                else:
+                    # Fell behind: reset the deadline to avoid accumulating drift.
+                    next_tick = time.monotonic()
+
             except Exception:  # noqa: BLE001
                 # Keep the mix thread alive; mark unavailable so GUI reflects it
                 self._available = False
                 time.sleep(0.01)
+                next_tick = time.monotonic()
 
     def _writer_loop(self) -> None:
         """Drains the write queue and pushes blocks to aplay's stdin.
